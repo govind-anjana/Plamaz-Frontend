@@ -1,7 +1,10 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import toast from "react-hot-toast";
 import * as XLSX from "xlsx";
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
 import { 
   FileText, 
   UploadCloud, 
@@ -23,31 +26,31 @@ import {
 } from "lucide-react";
 
 const columnsStatus = [
-  { name: "ID", status: "mapped" },
-  { name: "First Name", status: "mapped" },
-  { name: "Last Name", status: "mapped" },
-  { name: "Email", status: "pending" },
-  { name: "Phone", status: "pending" },
-  { name: "Company", status: "mapped" },
-  { name: "Country", status: "pending" },
+  // { name: "ID", status: "mapped" },
+  // { name: "First Name", status: "mapped" },
+  // { name: "Last Name", status: "mapped" },
+  // { name: "Email", status: "pending" },
+  // { name: "Phone", status: "pending" },
+  // { name: "Company", status: "mapped" },
+  // { name: "Country", status: "pending" },
 ];
 
 const keyColumnOptions = [
-  { id: "id", label: "ID", desc: "Unique numeric identifier for each record" },
-  { id: "email", label: "Email", desc: "Primary contact email address" },
-  { id: "phone", label: "Phone", desc: "Contact phone number (any format)" },
-  { id: "company", label: "Company", desc: "Company or organization name" },
-  { id: "first_name", label: "First Name", desc: "Customer's given name" },
-  { id: "last_name", label: "Last Name", desc: "Customer's family name" },
+  { id: "id", label: "ID", desc: "Unique identifier" },
+  { id: "Full Name", label: "Full name", desc: "Text field" },
+  { id: "Email", label: "Email Address", desc: "Email format" },
+  { id: "Phone", label: "Phone Number", desc: "Contact information" },
+  { id: "DOB", label: "Date of Birth", desc: "Date field" },
+ 
 ];
 
 const cleaningOptions = [
-  { id: "trim", label: "Trim whitespace", desc: "Remove leading/trailing spaces from all values" },
+  { id: "trim", label: "Remove whitespace from beginning and end", desc: "Remove leading/trailing spaces from all values" },
   { id: "nonprint", label: "Remove non-printable characters", desc: "Strip invisible/control characters" },
-  { id: "case", label: "Ignore capitalization", desc: "Normalize casing for comparisons" },
+  { id: "case", label: "Ignore capitalization during comparison", desc: "Normalize casing for comparisons" },
 ];
 
-const PreviewModal = ({ isOpen, onClose, data, onDownload }) => {
+const PreviewModal = ({ isOpen, onClose, data, onDownload, onPDFDownload }) => {
   if (!isOpen || !data || data.length === 0) return null;
 
   const headers = Object.keys(data[0]);
@@ -71,19 +74,40 @@ const PreviewModal = ({ isOpen, onClose, data, onDownload }) => {
           </div>
           
           <div className="flex items-center gap-3">
-             <button 
-              onClick={onDownload}
-              className="flex items-center gap-2 px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm transition-all shadow-lg shadow-indigo-600/20 active:scale-95"
-            >
-              <Download size={18} />
-              Download Final File
-            </button>
-            <button 
+            <div className="flex items-center gap-3">
+
+  {/* Excel */}
+  <button 
+    onClick={onDownload}
+    className="flex items-center gap-2 px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm"
+  >
+    <Download size={16} />
+    Excel
+  </button>
+
+  {/* PDF */}
+  <button 
+    onClick={onPDFDownload}
+    className="flex items-center gap-2 px-5 py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm"
+  >
+    📄 PDF
+  </button>
+
+  {/* Close */}
+  <button 
+    onClick={onClose}
+    className="p-3 rounded-xl bg-white/5 hover:bg-white/10"
+  >
+    <X size={20} />
+  </button>
+
+</div> 
+            {/* <button 
               onClick={onClose}
               className="p-3 rounded-xl bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white transition-all border border-white/5"
             >
               <X size={20} />
-            </button>
+            </button> */}
           </div>
         </div>
 
@@ -158,7 +182,7 @@ const PreviewModal = ({ isOpen, onClose, data, onDownload }) => {
   );
 };
 
-const UploadFile = () => {
+const UploadFile = ({ setData }) => {
   const [strategy, setStrategy] = useState("merge");
   const [delimiter, setDelimiter] = useState("//");
   const [selectedKeys, setSelectedKeys] = useState(["id", "email"]);
@@ -166,13 +190,14 @@ const UploadFile = () => {
   const [activeStep] = useState(1);
   const [masterFile, setMasterFile] = useState(null);
   const [mappingFile, setMappingFile] = useState(null);
-  const [isUploading, setIsUploading] = useState(false);
-
+    
+  const navigate = useNavigate();
+ 
   // Preview Specific State
   const [previewData, setPreviewData] = useState([]);
   const [processedBlob, setProcessedBlob] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
-
+  const [isUploading, setIsUploading] = useState(false);
   const toggleKey = (id) => {
     setSelectedKeys((prev) =>
       prev.includes(id) ? prev.filter((k) => k !== id) : [...prev, id]
@@ -185,64 +210,60 @@ const UploadFile = () => {
     );
   };
 
-  const handleUpload = async () => {
-    if (!masterFile || !mappingFile) {
-      toast.error("Please select both Master and Mapping files.");
-      return;
-    }
+ const handleUpload = async () => {
+
+  if (!masterFile || !mappingFile) {
+    toast.error("Please select both Master and Mapping files.");
+    return;
+  }
+
+  if (selectedKeys.length === 0) {
+    toast.error("Please select at least one key column.");
+    return;
+  }
 
     setIsUploading(true);
-    const loadingToast = toast.loading("Processing data mapping...");
+  const loadingToast = toast.loading("Processing data mapping...");
 
+  try {
     const formData = new FormData();
     formData.append("master", masterFile);
     formData.append("mapping", mappingFile);
     formData.append("type", strategy);
     formData.append("delimiter", delimiter);
     formData.append("keyColumns", JSON.stringify(selectedKeys));
+    formData.append("cleaning", JSON.stringify(selectedCleaning));
 
-    try {
-      let blobData;
-      try {
-        const response = await axios.post("http://localhost:5000/merge", formData, {
-          responseType: "blob",
-        });
-        blobData = response.data;
-      } catch (apiError) {
-        console.warn("Backend not reachable. Mocking success with Master File.");
-        toast("Backend offline. Using simulated data for UI testing.", { id: loadingToast, icon: '⚠️' });
-        // Mock processing delay
-        await new Promise(resolve => setTimeout(resolve, 1500));
-        blobData = masterFile; // Fallback to show UI
-      }
+    const res = await axios.post(
+      "https://plamaz-backend.onrender.com/upload",
+      formData,
+      { responseType: "arraybuffer" }
+    );
+    console.log("ddf", res);
+    const data = new Uint8Array(res.data);
+    const workbook = XLSX.read(data, { type: "array" });
+    const sheet = workbook.Sheets[workbook.SheetNames[0]];
+    const json = XLSX.utils.sheet_to_json(sheet);
 
-      // Handle Blob for Preview
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const data = new Uint8Array(e.target.result);
-        const workbook = XLSX.read(data, { type: 'array' });
-        const firstSheetName = workbook.SheetNames[0];
-        const worksheet = workbook.Sheets[firstSheetName];
-        const json = XLSX.utils.sheet_to_json(worksheet, { range: 0 }); // Get all rows or limit
-        
-        setPreviewData(json.slice(0, 100)); // Limit preview to 100 rows for performance
-        setProcessedBlob(blobData);
-        setIsModalOpen(true);
-        if (blobData === masterFile) {
-           toast.success("Ready for review! (Simulated)", { id: loadingToast });
-        } else {
-           toast.success("Ready for review!", { id: loadingToast });
-        }
-      };
-      reader.readAsArrayBuffer(blobData);
+    setPreviewData(json.slice(0, 100));
+    setProcessedBlob(res.data);
 
-    } catch (error) {
-      console.error("Upload failed:", error);
-      toast.error("Process failed completely.", { id: loadingToast });
-    } finally {
-      setIsUploading(false);
-    }
-  };
+    toast.success("Processing complete!", { id: loadingToast });
+
+    setIsModalOpen(true); // preview open
+  } catch (err) {
+    console.error(err);
+    toast.error("Processing failed", { id: loadingToast });
+  }
+  setIsUploading(false);
+};
+
+
+  // useEffect(() => {
+  //   if (uploadError) {
+  //     toast.error(typeof uploadError === 'string' ? uploadError : "Process failed completely.");
+  //   }
+  // }, [uploadError]);
 
   const handleDownload = () => {
     if (!processedBlob) return;
@@ -256,6 +277,24 @@ const UploadFile = () => {
     a.remove();
     toast.success("File downloaded!");
   };
+  const handlePDFDownload = () => {
+  if (!previewData || previewData.length === 0) return;
+
+  const doc = new jsPDF();
+
+  const headers = Object.keys(previewData[0]);
+  const rows = previewData.map(obj =>
+    headers.map(key => obj[key])
+  );
+
+  autoTable(doc, {
+    head: [headers],
+    body: rows,
+    styles: { fontSize: 8 },
+  });
+
+  doc.save("processed_data.pdf");
+};
 
   const steps = [
     { num: 1, label: "Key Columns", icon: Database },
@@ -274,9 +313,10 @@ const UploadFile = () => {
 
       <PreviewModal 
         isOpen={isModalOpen} 
-        onClose={() => setIsModalOpen(false)} 
-        data={previewData}
-        onDownload={handleDownload}
+  onClose={() => setIsModalOpen(false)} 
+  data={previewData}
+  onDownload={handleDownload}
+  onPDFDownload={handlePDFDownload} // 👈 ADD
       />
 
       {/* ── LEFT SIDEBAR ── */}
@@ -285,10 +325,10 @@ const UploadFile = () => {
         {/* Header */}
         <div className="px-6 py-5 border-b border-white/5">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-600/20">
+            {/* <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-600/20">
               <Database size={18} className="text-white" />
-            </div>
-            <span className="text-sm font-bold text-slate-100 tracking-tight">Data Explorer</span>
+            </div> */}
+            <span className="text-3xl font-bold text-slate-100 ">Plamaz</span>
           </div>
         </div>
 
@@ -368,7 +408,7 @@ const UploadFile = () => {
 
       {/* ── MAIN CONTENT ── */}
       <main className="flex-1 min-w-0 overflow-y-auto">
-        <div className="max-w-[1000px] mx-auto px-6 md:px-12 py-10 space-y-10">
+        <div className="max-w-[1000px] mx-auto px-6 md:px-8 py-10 space-y-10">
 
           {/* Stepper */}
           <div className="flex items-center justify-center sm:justify-start gap-4 flex-wrap">
@@ -394,30 +434,26 @@ const UploadFile = () => {
 
           {/* Title Section */}
           <div className="space-y-2">
-            <h1 className="text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
-              Advanced Mapping Config
+            <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
+              Select Key Columns for Comparison
             </h1>
-            <p className="text-slate-400 text-lg max-w-2xl leading-relaxed">
-              Define your unique record identifiers and validation strategies to ensure highest data integrity during the merge process.
+            <p className="text-slate-400 text-base max-w-2xl leading-relaxed">
+             Choose one or more columns that uniquely identify each record. The system will automatically match columns with the same names across files.
             </p>
           </div>
 
           {/* Key Column Selection Grid */}
-          <div className="glass-card rounded-3xl p-8 border border-white/5 shadow-2xl relative overflow-hidden group">
-            <div className="absolute top-0 right-0 p-8 text-blue-500/10 group-hover:text-blue-500/20 transition-colors pointer-events-none">
+          <div className="glass-card rounded-3xl p-4 border border-white/5 shadow-2xl relative overflow-hidden group">
+            {/* <div className="absolute top-0 right-0 p-8 text-blue-500/10 group-hover:text-blue-500/20 transition-colors pointer-events-none">
               <Database size={120} />
-            </div>
+            </div> */}
             <div className="relative">
               <div className="flex items-center justify-between mb-8">
-                <div>
-                  <h3 className="text-xl font-bold text-white">Identity Resolution</h3>
-                  <p className="text-sm text-slate-500 mt-1">Select columns that uniquely identify a record across both data sources.</p>
-                </div>
-                {selectedKeys.length > 0 && (
+                {/* {selectedKeys.length > 0 && (
                   <span className="bg-blue-600/20 text-blue-400 text-xs font-bold px-3 py-1 rounded-lg border border-blue-500/20">
                     {selectedKeys.length} Selected
                   </span>
-                )}
+                )} */}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {keyColumnOptions.map((col) => {
@@ -425,9 +461,9 @@ const UploadFile = () => {
                   return (
                     <label
                       key={col.id}
-                      className={`relative flex flex-col gap-3 p-5 rounded-2xl border-2 cursor-pointer transition-all duration-300 ${
+                      className={`relative flex flex-col gap-3 p-3 rounded-2xl  cursor-pointer transition-all duration-300 ${
                         isSelected
-                          ? "bg-blue-600/10 border-blue-600/50 shadow-inner"
+                          ? "bg-blue-600/10 shadow-inner"
                           : "bg-white/5 border-transparent hover:border-slate-700 hover:bg-white/[0.08]"
                       }`}
                     >
@@ -438,7 +474,7 @@ const UploadFile = () => {
                         onChange={() => toggleKey(col.id)}
                       />
                       <div className="flex items-center justify-between">
-                        <p className={`text-base font-bold ${isSelected ? "text-blue-100 font-extrabold" : "text-slate-300"}`}>{col.label}</p>
+                        <p className={`text-base font-bold ${isSelected ? "text-blue-100 " : "text-slate-300"}`}>{col.label}</p>
                         <div className={`w-5 h-5 rounded-md flex items-center justify-center transition-all ${
                           isSelected ? "bg-blue-500 text-white" : "bg-slate-800 border-2 border-slate-700"
                         }`}>
@@ -475,21 +511,21 @@ const UploadFile = () => {
           </div>
 
           {/* Mapping Strategy */}
-          <div className="glass-card rounded-3xl p-8 border border-white/5 shadow-2xl space-y-8">
+          <div className="glass-card rounded-3xl p-4 border border-white/5 shadow-2xl space-y-8">
             <div className="flex items-center gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-indigo-500/10 flex items-center justify-center text-indigo-400">
+              {/* <div className="w-12 h-12 rounded-2xl bg-indigo-500/10 flex items-center justify-center text-indigo-400">
                 <Layers size={24} />
-              </div>
+              </div> */}
               <div>
-                <h3 className="text-xl font-bold text-white">Integration Strategy</h3>
-                <p className="text-sm text-slate-500 mt-1">Determine the precedence of incoming data conflicts.</p>
+                <h3 className="text-xl font-semibold text-[#FFFFFF]">Mapping Strategy</h3>
+                <p className="text-sm text-[#B5C0D0] mt-1">Define how values from the mapping list should be applied to the master list.</p>
               </div>
             </div>
             
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {[
-                { id: "overwrite", label: "Overwrite Authority", desc: "Selected source becomes the absolute truth, replacing existing data." },
-                { id: "merge", label: "Cooperative Merge", desc: "Preserves historical data while appending new findings via delimiter." },
+                { id: "overwrite", label: "Overwrite Values", desc: "Replace existing master values with mapping list values" },
+                { id: "merge", label: "Merge Values", desc: "Combine values instead of replacing them" },
               ].map((opt) => (
                 <label
                   key={opt.id}
@@ -533,38 +569,32 @@ const UploadFile = () => {
           </div>
 
           {/* Data Cleaning */}
-          <div className="glass-card rounded-3xl p-8 border border-white/5 shadow-2xl space-y-6">
+          <div className="glass-card rounded-3xl p-4 border border-white/5 shadow-2xl space-y-6">
             <div className="flex items-center gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-sparkle-500/10 flex items-center justify-center text-blue-400">
-                <Sparkles size={24} />
-              </div>
+              {/*   */}
               <div>
-                <h3 className="text-xl font-bold text-white">Pre-processing Rules</h3>
-                <p className="text-sm text-slate-500 mt-1">Automated sanitization before comparison.</p>
+                <h3 className="text-2xl font-semibold text-white">Optional Data Cleaning</h3>
+                <p className="text-base text-[#B5C0D0] mt-1">Standardize data before comparison to improve accuracy.</p>
               </div>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="flex flex-col gap-0">
               {cleaningOptions.map((opt) => {
                 const isChecked = selectedCleaning.includes(opt.id);
                 return (
                   <label
                     key={opt.id}
-                    className={`flex flex-col gap-3 p-5 rounded-2xl border-2 cursor-pointer transition-all duration-300 ${
-                      isChecked
-                        ? "bg-white/10 border-white/20"
-                        : "bg-white/5 border-transparent hover:border-white/10"
-                    }`}
+                    className={`flex flex-col gap-3 p-2 rounded-2xl  cursor-pointer transition-all duration-300 `}
                   >
                     <input type="checkbox" className="sr-only" checked={isChecked} onChange={() => toggleCleaning(opt.id)} />
                     <div className="flex items-center gap-3">
-                      <div className={`w-5 h-5 rounded flex items-center justify-center border-2 transition-all ${
+                      <div className={`w-4 h-4 rounded flex items-center justify-center border-2 transition-all ${
                         isChecked ? "bg-white text-slate-900 border-white" : "border-slate-700"
                       }`}>
                         {isChecked && <CheckCircle2 size={14} />}
                       </div>
-                      <p className="text-sm font-bold text-slate-200">{opt.label}</p>
+                      <p className="text-sm font-medium text-[#FFFFFF]">{opt.label}</p>
                     </div>
-                    <p className="text-[12px] text-slate-500 leading-relaxed font-medium">{opt.desc}</p>
+                    {/* <p className="text-[12px] text-slate-500 leading-relaxed font-medium">{opt.desc}</p> */}
                   </label>
                 );
               })}
@@ -575,7 +605,7 @@ const UploadFile = () => {
           <div className="flex justify-center sm:justify-end pb-12">
             <button
               onClick={handleUpload}
-              disabled={selectedKeys.length === 0 || !masterFile || !mappingFile || isUploading}
+              disabled={selectedKeys.length === 0 || !masterFile || !mappingFile}
               className={`group flex items-center justify-center gap-3 px-10 py-5 rounded-2xl text-lg font-black tracking-tight transition-all duration-500 shadow-2xl ${
                 selectedKeys.length > 0 && masterFile && mappingFile && !isUploading
                   ? "bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 text-white scale-100 hover:scale-[1.02] shadow-indigo-500/40"
@@ -589,7 +619,7 @@ const UploadFile = () => {
                 </>
               ) : (
                 <>
-                  <span>Execute Smart Merge</span>
+                  <span>Start Mapping</span>
                   <ChevronRight size={22} className="group-hover:translate-x-1 transition-transform duration-300" />
                 </>
               )}
